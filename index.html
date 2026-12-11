@@ -186,14 +186,27 @@ function render(){
 
 function draw(data,syms,buys,isNow){
   if(!data.length){$('chart').innerHTML='<p class="sub">종목을 추가하면 그래프가 나타납니다.</p>';return}
-  const W=Math.max(320,$('chart').clientWidth),H=320,L=64,vals=data.flatMap(p=>p.c?[p.v,p.c]:[p.v]);
+  const W=Math.max(320,$('chart').clientWidth),H=320,L=82,vals=data.flatMap(p=>p.c?[p.v,p.c]:[p.v]);
   let lo=vals.reduce((m,v)=>Math.min(m,v)),hi=vals.reduce((m,v)=>Math.max(m,v));const pad=(hi-lo)*.1||hi*.05||1;lo=Math.max(0,lo-pad);hi+=pad;
-  const x=i=>L+i*(W-L-8)/Math.max(1,data.length-1),y=v=>36+(hi-v)/(hi-lo)*(H-66);
-  const short=n=>n>=1e8?(n/1e8).toFixed(2)+'억':Math.round(n/1e4).toLocaleString()+'만';
+  // 눈금 간격: 1·2·5 × 10의 거듭제곱 (최소 1만원)
+  const raw=Math.max((hi-lo)/5,1e4),mag=10**Math.floor(Math.log10(raw)),step=[1,2,5,10].find(m=>m*mag>=raw)*mag;
+  lo=Math.floor(lo/step)*step;hi=Math.ceil(hi/step)*step;
+  const ts=data.map(p=>Date.parse(p.d)),t0=ts[0],span=ts.at(-1)-t0||1;
+  const xt=t=>L+(t-t0)/span*(W-L-8),x=i=>xt(ts[i]),y=v=>36+(hi-v)/(hi-lo)*(H-66);
+  const short=n=>{const man=Math.round(n/1e4),eok=Math.floor(man/1e4),rest=man%1e4;return(eok?eok+'억'+(rest?' ':''):'')+(rest||!eok?rest.toLocaleString()+'만':'')+'원'};
   const path=k=>data.map((p,i)=>p[k]?(i&&data[i-1][k]?'L':'M')+x(i)+' '+y(p[k]):'').join('');
   let s='';
-  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4;s+=`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="0" y="${y(v)+4}">${short(v)}원</text>`}
-  [0,Math.floor((data.length-1)/2),data.length-1].forEach((i,n)=>s+=`<text x="${x(i)}" y="${H-6}" text-anchor="${['start','middle','end'][n]}">${data[i].d.slice(2)}</text>`);
+  for(let v=lo;v<=hi+step/2;v+=step)s+=`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="0" y="${y(v)+4}">${short(v)}</text>`;
+  // 매월 1일 눈금 (폭에 맞춰 1·2·3·6·12·24·60개월 간격)
+  const first=new Date(t0),end0=ts.at(-1),months=span/2629800000;
+  const gap=[1,2,3,6,12,24,60].find(g=>months/g<=(W-L)/62)||120;
+  for(let m=first.getUTCFullYear()*12+first.getUTCMonth();;m++){
+    const t=Date.UTC(Math.floor(m/12),m%12,1);
+    if(t>end0)break;
+    if(t<t0||m%gap)continue;
+    const px1=xt(t),anchor=px1>W-30?'end':'middle';
+    s+=`<line x1="${px1}" x2="${px1}" y1="36" y2="${H-30}" stroke="var(--line)"/><text x="${px1}" y="${H-10}" text-anchor="${anchor}">${String(Math.floor(m/12)).slice(2)}-${m%12+1}-1</text>`;
+  }
   buys.forEach(d=>{const i=data.findIndex(p=>p.d>=d);if(i>0)s+=`<line x1="${x(i)}" x2="${x(i)}" y1="36" y2="${H-30}" stroke="var(--down)" stroke-dasharray="2 3"/><text x="${x(i)+3}" y="${H-34}">매수</text>`});
   const end=data.at(-1);
   s+=`<text x="${W-2}" y="20" text-anchor="end" style="fill:var(--ink);font-size:16px;font-weight:800">${isNow?'현재':end.d} ${won(end.v)}</text><line x1="${x(data.length-1)}" x2="${x(data.length-1)}" y1="26" y2="${y(end.v)}" stroke="var(--sub)"/>`;
@@ -201,7 +214,8 @@ function draw(data,syms,buys,isNow){
   const svg=$('chart').firstChild,dot=svg.querySelector('circle');
   svg.onpointermove=svg.onpointerdown=e=>{
     const r=svg.getBoundingClientRect();
-    const i=Math.max(0,Math.min(data.length-1,Math.round(((e.clientX-r.left)*W/r.width-L)/(W-L-8)*(data.length-1))));
+    const t=t0+((e.clientX-r.left)*W/r.width-L)/(W-L-8)*span;
+    let i=0;while(i<data.length-1&&Math.abs(ts[i+1]-t)<=Math.abs(ts[i]-t))i++;
     dot.setAttribute('cx',x(i));dot.setAttribute('cy',y(data[i].v));
     $('tip').textContent=`${data[i].d}  총자산 ${won(data[i].v)} / 매수금액 ${won(data[i].c)}\n종가: ${syms.map(t=>{const v=px[t]&&at(px[t],data[i].d);return t+(v?' $'+v.toFixed(2):' 데이터 없음')}).join(', ')}`;
   };
